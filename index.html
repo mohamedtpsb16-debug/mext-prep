@@ -1378,11 +1378,38 @@ const CHECKLIST = [
 /* ===================== Données ===================== */
 const ITEMS = {};   // id -> {it, ex, sec, idx}
 const ORDER = [];
-EXAMS.forEach(ex => ex.sections.forEach(sec => sec.items.forEach((it, i) => {
-  const id = ex.id + "-" + sec.id + "-" + i;
-  ITEMS[id] = {it, ex, sec, idx: i, id, subj: ex.subject};
-  ORDER.push(id);
-})));
+const TAGS = {};
+const addTag = id => { const t = ITEMS[id].it.t; if (t) (TAGS[t] = TAGS[t] || []).push(id); };
+function registerExam(ex) {
+  ex.sections.forEach(sec => sec.items.forEach((it, i) => {
+    const id = ex.id + "-" + sec.id + "-" + i;
+    if (ITEMS[id]) return;
+    ITEMS[id] = {it, ex, sec, idx: i, id, subj: ex.subject};
+    ORDER.push(id); if (TAGS_READY) addTag(id);
+  }));
+}
+let TAGS_READY = false;
+EXAMS.forEach(registerExam);
+/* Annales plus anciennes : chargées en arrière-plan après l'affichage */
+const ARCHIVE = ["en2019", "en2018", "en2017", "en2016", "en2015", "en2014", "ja2019a", "ja2018a", "ja2017a", "ja2016a", "ja2015a", "ja2014a", "ja2019b", "ja2018b", "ja2017b", "ja2016b", "ja2015b", "ja2014b", "ja2019c", "ja2018c", "ja2017c", "ja2016c", "ja2015c", "ja2014c"]; const ARCHIVE_OLD = ["en2019","en2018","en2017","en2016","en2015","en2014","ja2019a","ja2018a","ja2017a","ja2016a","ja2015a","ja2014a","ja2019b","ja2018b","ja2017b","ja2016b","ja2015b","ja2014b","ja2019c","ja2018c","ja2017c","ja2016c","ja2015c","ja2014c"];
+let ARCH_LOADED = 0, ARCH_DONE = false, archRenderT = null;
+window.EXAM_ADD = ex => {
+  if (EXAMS.some(e => e.id === ex.id)) return;
+  EXAMS.push(ex); registerExam(ex); ARCH_LOADED++;
+  clearTimeout(archRenderT); archRenderT = setTimeout(() => { if (VIEW.name !== "quiz" && VIEW.name !== "iv" && VIEW.name !== "plan") render(); }, 400);
+};
+function loadArchive() {
+  let i = 0;
+  const next = () => {
+    if (i >= ARCHIVE.length) { ARCH_DONE = true; return; }
+    const sc = document.createElement("script"); sc.src = "data/" + ARCHIVE[i++] + ".js?v=" + APPV; sc.async = true;
+    sc.onload = sc.onerror = () => setTimeout(next, 30);
+    document.head.appendChild(sc);
+  };
+  next();
+}
+const isCorrect = (X, ans) => X.it.w ? (typeof ans === "string" && X.it.w.some(w => normW(w) === normW(ans))) : ans === X.it.a;
+const normW = t => String(t || "").replace(/[\s　。、・]/g, "").replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60)).toLowerCase();
 const EXTRA_SEC = {
   en: {id: "X", title: "Exercice inédit", instr: "Choose the word or phrase that best completes each sentence.", pts: 2},
   enErr: {id: "X", title: "Exercice inédit", instr: "One of the underlined parts is grammatically incorrect. Choose the incorrect part.", pts: 2, err: true},
@@ -1427,8 +1454,7 @@ function readKeyFields() {
 }
 try { const kk = localStorage.getItem("mextprep.key"); if (kk && !S.grokKey) S.grokKey = kk; } catch (e) {}
 let DECOMP = {}; try { DECOMP = JSON.parse(localStorage.getItem("mextprep.decomp") || "{}"); } catch (e) {}
-const TAGS = {};
-ORDER.concat(PATHIDS).forEach(id => { const t = ITEMS[id].it.t; if (t) (TAGS[t] = TAGS[t] || []).push(id); });
+ORDER.concat(PATHIDS).forEach(addTag); TAGS_READY = true;
 
 /* ===================== État ===================== */
 const KEY = "mextprep.v1";
@@ -1774,13 +1800,17 @@ function vUnit() {
   (annale.length ? '<button class="btn alt" data-act="unit-annale" data-v="' + u.id + '">Questions de l\'examen sur ce thème (' + annale.length + ')</button>' : "") +
   (i < JAPATH.length - 1 ? '<button class="link" style="align-self:center" data-act="unit" data-v="' + JAPATH[i + 1].id + '">Étape suivante : ' + esc(JAPATH[i + 1].title) + ' ' + ICON.chev + '</button>' : "") + nav("cours");
 }
+const PR_OPEN = {};
+document.addEventListener("toggle", e => { const d = e.target; if (d && d.dataset && d.dataset.y) PR_OPEN[d.dataset.y] = d.open; }, true);
 function vPratique() {
   const byYear = EXAMS.slice().sort((a, b) => b.year - a.year || a.id.localeCompare(b.id));
   const best = id => { const xs = S.exams.filter(e => e.id === id); return xs.length ? Math.max(...xs.map(e => Math.round(e.score / e.max * 100))) + " %" : null; };
   return '<div class="top"><h1 style="font-size:26px">Pratique</h1></div>' +
   '<div class="card"><b>Entraînement libre</b><span class="small muted">Corrigé immédiat avec explication. L\'appli choisit d\'abord tes erreurs et tes notions faibles.</span><div class="btns"><button class="btn sm" data-act="free" data-v="en">Anglais · 10</button><button class="btn sm" data-act="free" data-v="ja">Japonais · 10</button></div></div>' +
   '<div class="sec-h"><h2>Examens blancs</h2><span>conditions réelles</span></div><p class="small muted" style="margin:0">Chronomètre, pas de correction avant la fin, note sur 100 calculée avec le barème officiel.</p><div class="list">' +
-  byYear.map(e => { const b = best(e.id); const n = e.sections.reduce((a, s) => a + s.items.length, 0); return '<div class="row" style="flex-wrap:wrap"><span class="ic ' + e.subject + '">' + (e.subject === "en" ? "EN" : "日") + '</span><span class="tx"><b>' + esc(e.title) + '</b><span>' + n + ' questions · ' + e.minutes + ' min' + (b ? " · meilleur : " + b : "") + '</span></span><div class="btns" style="width:100%"><button class="btn sm" data-act="exam" data-v="' + e.id + '">Examen chronométré</button><button class="btn sm alt" data-act="annale" data-v="' + e.id + '">Parcourir corrigé</button></div></div>'; }).join("") + '</div>' + nav("pratique");
+  (() => { const card = e => { const b = best(e.id); const n = e.sections.reduce((a, s) => a + s.items.length, 0); return '<div class="row" style="flex-wrap:wrap"><span class="ic ' + e.subject + '">' + (e.subject === "en" ? "EN" : "日") + '</span><span class="tx"><b>' + esc(e.title) + '</b><span>' + n + ' questions · ' + e.minutes + ' min' + (b ? " · meilleur : " + b : "") + '</span></span><div class="btns" style="width:100%"><button class="btn sm" data-act="exam" data-v="' + e.id + '">Examen chronométré</button><button class="btn sm alt" data-act="annale" data-v="' + e.id + '">Parcourir corrigé</button></div></div>'; };
+    const recent = byYear.filter(e => e.year >= 2020), old = byYear.filter(e => e.year < 2020), years = [...new Set(old.map(e => e.year))];
+    return recent.map(card).join("") + (years.length ? '</div><div class="sec-h"><h2>Annales officielles</h2><span>' + old.length + ' épreuves</span></div><p class="small muted" style="margin:0">Sujets officiels MEXT 2014–2019 (anglais + japonais A, B, C), tous corrigés.</p><div class="list">' + years.map(y => { const xs = old.filter(e => e.year === y); return '<details class="card" data-y="' + y + '"' + (PR_OPEN[y] ? " open" : "") + '><summary style="cursor:pointer;font-weight:600">Annales ' + y + ' <span class="small muted">· ' + xs.length + ' épreuve' + (xs.length > 1 ? "s" : "") + '</span></summary><div class="list" style="margin-top:10px">' + xs.map(card).join("") + '</div></details>'; }).join("") : ""); })() + '</div>' + nav("pratique");
 }
 function vAnnale() {
   const e = EXAMS.find(x => x.id === VIEW.id);
@@ -1822,15 +1852,20 @@ function vQuiz() {
   if (it.big) h += '<button class="bigkana" data-act="say" data-l="ja" data-v="' + it.big + '" aria-label="Écouter ce signe">' + it.big + '</button>';
   if (sec.err) {
     const sg = segs(it.q);
-    h += '<p class="qtext err">' + sg.map(s => '<span class="seg' + (show && L.indexOf(s.l) === it.a ? " bad" : "") + '"><b>(' + s.l + ')</b>' + esc(s.t) + '</span>').join(" ") + '</p>';
+    const pre = it.q.split("(A)")[0].trim();
+    h += '<p class="qtext err">' + (pre ? esc(pre) + " " : "") + sg.map(s => '<span class="seg' + (show && L.indexOf(s.l) === it.a ? " bad" : "") + '"><b>(' + s.l + ')</b>' + esc(s.t) + '</span>').join(" ") + '</p>';
     h += '<div class="opts">' + sg.map((s, i) => optBtn(i, esc(short(s.t, 7)), Q, id, it, show)).join("") + '</div>';
   } else {
     h += '<p class="qtext' + (ja ? " ja" : "") + '">' + (ja ? fmt(it.q) : esc(it.q).replace(/（＿＿）|\(＿＿\)/g, '(<span class="blank"></span>)').replace(/＿＿/g, '<span class="blank"></span>')) + '</p>';
-    h += '<div class="opts">' + it.o.map((o, i) => optBtn(i, ja ? fmt(o) : esc(o), Q, id, it, show)).join("") + '</div>';
+    if (it.w) {
+      const val = Q.ans[id] !== undefined ? Q.ans[id] : (Q.draft || "");
+      h += '<label class="f" for="wans">' + (it.wl || "Écris ta réponse") + '</label><input type="text" id="wans" lang="ja" autocomplete="off" autocapitalize="off" value="' + esc(val) + '"' + (show ? " disabled" : "") + ' style="font-size:22px;min-height:56px">' +
+        (show ? "" : '<button class="btn sm" data-act="write">' + (Q.mode === "exam" ? "Enregistrer ma réponse" : "Valider") + '</button>');
+    } else h += '<div class="opts">' + it.o.map((o, i) => optBtn(i, ja ? fmt(o) : esc(o), Q, id, it, show)).join("") + '</div>';
   }
   if (show) {
-    const ok = Q.ans[id] === it.a;
-    h += '<div class="fb ' + (ok ? "ok" : "ko") + '" role="status"><h3>' + (ok ? pickPraise() : "Pas tout à fait. Réponse : " + L[it.a]) + '</h3>' + (it.fix ? '<div class="fix">Correction : ' + esc(it.fix) + '</div>' : "") + '<span style="font-size:15px">' + (ja ? fmt(it.ex) : esc(it.ex)) + '</span>' +
+    const ok = isCorrect(X, Q.ans[id]);
+    h += '<div class="fb ' + (ok ? "ok" : "ko") + '" role="status"><h3>' + (ok ? pickPraise() : "Pas tout à fait. Réponse : " + (it.w ? it.w[0] : L[it.a])) + '</h3>' + (it.fix ? '<div class="fix">Correction : ' + esc(it.fix) + '</div>' : "") + '<span style="font-size:15px">' + (ja ? fmt(it.ex) : esc(it.ex)) + '</span>' +
       '<button class="link" data-act="listen">' + ICON.spk + 'Écouter la phrase corrigée</button>' +
       (DECOMP[id] ? decompHtml(DECOMP[id], ja) : '<button class="btn alt sm" data-act="decomp"' + (Q.dbusy ? " disabled" : "") + '>' + (Q.dbusy ? "Analyse mot à mot en cours…" : "Décortiquer la question mot à mot") + '</button>') + '</div>';
   }
@@ -1860,17 +1895,17 @@ setInterval(() => {
 function finishQuiz() {
   const Q = QZ; if (!Q || Q.finished) return; Q.finished = true;
   let score = 0, max = 0, good = 0; const bySec = {}; const wrongTags = {};
-  Q.ids.forEach(id => { const X = ITEMS[id]; const pts = X.sec.pts || 1; max += pts; const ok = Q.ans[id] === X.it.a; if (ok) { score += pts; good++; } else if (X.it.t) wrongTags[X.it.t] = (wrongTags[X.it.t] || 0) + 1;
+  Q.ids.forEach(id => { const X = ITEMS[id]; const pts = X.sec.pts || 1; max += pts; const ok = isCorrect(X, Q.ans[id]); if (ok) { score += pts; good++; } else if (X.it.t) wrongTags[X.it.t] = (wrongTags[X.it.t] || 0) + 1;
     const k = X.sec.id; bySec[k] = bySec[k] || {ok: 0, n: 0, title: X.sec.title}; bySec[k].n++; if (ok) bySec[k].ok++;
     if (Q.mode === "exam") record(id, ok); });
   Q.result = {score, max, good, bySec, wrongTags, dur: Math.round((Date.now() - Q.start) / 1000)};
   if (Q.mode === "exam") { S.exams.push({id: Q.examId, subj: Q.subj, date: today(), score, max, dur: Q.result.dur}); addXp(50); }
-  if (Q.missionKey) { const m = mission(); Q.ids.forEach(id => { m.done[id] = Q.ans[id] === ITEMS[id].it.a ? 1 : 0; }); const all = m.en.concat(m.ja).every(id => m.done[id] !== undefined); if (all && !m.bonus) { m.bonus = 1; addXp(30); } }
+  if (Q.missionKey) { const m = mission(); Q.ids.forEach(id => { m.done[id] = isCorrect(ITEMS[id], Q.ans[id]) ? 1 : 0; }); const all = m.en.concat(m.ja).every(id => m.done[id] !== undefined); if (all && !m.bonus) { m.bonus = 1; addXp(30); } }
   if (Q.unitId) { const u = JAPATH.find(x => x.id === Q.unitId); Q.unitNow = unitDone(u); if (Q.unitNow && !Q.unitBefore) { addXp(50); Q.unitNew = true; chime(true); } }
   save(); VIEW = {name: "result"}; render(); window.scrollTo(0, 0);
 }
 function localDecomp(X) {
-  const it = X.it; const src = [it.q].concat(it.o || []).join(" ");
+  const it = X.it; const src = [it.q].concat(it.o || [], it.w || []).join(" ");
   const seen = {}; const mots = [];
   src.replace(new RegExp("(" + KANJI + "+)\\{([^}]+)\\}", "g"), (m, k, r) => { if (!seen[k]) { seen[k] = 1; mots.push({mot: k, lecture: r, sens: "", role: ""}); } return m; });
   return {local: true, mots};
@@ -1894,9 +1929,9 @@ async function decomp(full) {
   Q.dbusy = true; render();
   const plain = t => ja ? plainKanji(t) + "（" + plainJa(t) + "）" : t;
   let qtext = sec.err ? segs(it.q).map(s => "(" + s.l + ") " + s.t).join(" ") : plain(it.q);
-  const opts = sec.err ? "" : it.o.map((o, i) => L[i] + ". " + (ja ? plainKanji(o) : o)).join("\n");
+  const opts = sec.err || it.w ? "" : it.o.map((o, i) => L[i] + ". " + (ja ? plainKanji(o) : o)).join("\n");
   const passage = (it.p || sec.passage || "");
-  const prompt = "Tu es un professeur de " + (ja ? "japonais" : "anglais") + " pour un francophone débutant qui prépare l'examen de la bourse MEXT. Décortique cette question d'examen MOT À MOT pour qu'il la comprenne et la retienne.\n\nConsigne : " + (ja ? plainKanji(sec.instr) : sec.instr) + "\nQuestion : " + qtext + (opts ? "\nOptions :\n" + opts : "") + "\nBonne réponse : " + L[it.a] + (it.fix ? " (correction : " + it.fix + ")" : "") + "\nExplication courte : " + (ja ? plainKanji(it.ex) : it.ex) +
+  const prompt = "Tu es un professeur de " + (ja ? "japonais" : "anglais") + " pour un francophone débutant qui prépare l'examen de la bourse MEXT. Décortique cette question d'examen MOT À MOT pour qu'il la comprenne et la retienne.\n\nConsigne : " + (ja ? plainKanji(sec.instr) : sec.instr) + "\nQuestion : " + qtext + (opts ? "\nOptions :\n" + opts : "") + "\nBonne réponse : " + (it.w ? it.w.join(" / ") : L[it.a]) + (it.fix ? " (correction : " + it.fix + ")" : "") + "\nExplication courte : " + (ja ? plainKanji(it.ex) : it.ex) +
     (passage ? "\n\nTexte de référence (extrait) :\n" + (ja ? plainKanji(passage) : passage).slice(0, 2500) : "") +
     "\n\nRéponds UNIQUEMENT avec un objet JSON valide :\n{\"traduction\": \"traduction française naturelle de la question (avec la bonne réponse insérée)\", \"mots\": [" + (ja ? "{\"mot\": \"mot tel qu'écrit (kanji ou kana)\", \"lecture\": \"lecture en hiragana\", \"sens\": \"sens en français\", \"role\": \"nature et rôle : particule, verbe forme て, nom…\"} pour CHAQUE mot et particule de la question, dans l'ordre, sans en sauter" : "{\"mot\": \"mot ou expression\", \"lecture\": \"prononciation simplifiée pour un francophone\", \"sens\": \"sens en français\", \"role\": \"nature grammaticale\"} pour chaque mot important ou expression (au moins 8)") + "], \"grammaire\": [{\"point\": \"structure\", \"explication\": \"explication simple en français avec un 2e exemple\"}], " + (passage ? "\"phrase_cle\": \"la phrase du texte qui donne la réponse, puis sa traduction\", " : "") + "\"pourquoi\": \"pourquoi la bonne réponse est correcte\", \"pieges\": \"pourquoi chaque autre option est fausse, une par une\", \"astuce\": \"une astuce de mémorisation courte\"}";
   try {
@@ -2076,6 +2111,9 @@ document.addEventListener("click", async e => {
   const g = e.target.closest("[data-go]"); if (g) { go(g.dataset.go); return; }
   const b = e.target.closest("[data-act]"); if (!b) return;
   const a = b.dataset.act, v = b.dataset.v;
+  if (a === "write") { const Q = QZ, id = Q.ids[Q.i], X = ITEMS[id]; const v2 = (document.getElementById("wans").value || "").trim(); if (!v2) { toast("Écris d'abord ta réponse."); return; }
+    if (Q.mode !== "exam" && Q.ans[id] !== undefined) return; Q.ans[id] = v2; Q.draft = "";
+    if (Q.mode !== "exam") { const ok = isCorrect(X, v2); record(id, ok); chime(ok); if (Q.missionKey) mission().done[id] = ok ? 1 : 0; save(); } else toast("Réponse enregistrée."); render(); return; }
   if (a === "pick") { const Q = QZ, id = Q.ids[Q.i]; if (Q.mode !== "exam" && Q.ans[id] !== undefined) return; Q.ans[id] = +v; if (Q.mode !== "exam") { const ok = +v === ITEMS[id].it.a; record(id, ok); chime(ok); if (Q.missionKey) mission().done[id] = ok ? 1 : 0; save(); } render(); }
   else if (a === "next") { if (QZ.i < QZ.ids.length - 1) { QZ.i++; render(); window.scrollTo(0, 0); } else if (QZ.mode === "exam") { const left = QZ.ids.filter(x => QZ.ans[x] === undefined).length; if (left && !QZ.confirm) { QZ.confirm = 1; toast(left + " question" + (left > 1 ? "s" : "") + " sans réponse. Touche encore « Terminer » pour rendre ta copie."); return; } finishQuiz(); } else finishQuiz(); }
   else if (a === "prev") { if (QZ.i > 0) { QZ.i--; render(); } }
@@ -2084,6 +2122,7 @@ document.addEventListener("click", async e => {
   else if (a === "quit") { if (QZ.mode === "exam" && !QZ.finished) { if (!QZ.qconfirm) { QZ.qconfirm = 1; toast("Touche encore la croix pour abandonner l'examen."); return; } } const back = QZ.back || "home", bv = QZ.backView; QZ = null; if (bv) go(bv.name, bv); else go(back); }
   else if (a === "listen") { const X = ITEMS[QZ.ids[QZ.i]]; const it = X.it; let t;
     if (X.sec.err) { t = segs(it.q).map(s => s.t).join(" "); if (it.fix) { const fx = it.fix.split("→"); t = t.replace(fx[0].trim().replace(/…$/, ""), fx[1].trim()); } }
+    else if (it.w) t = plainJa(it.q).replace(/\[\[|\]\]/g, "") + "。" + it.w[0];
     else t = X.subj === "ja" ? plainJa(it.q).replace(/＿＿/, plainJa(it.o[it.a])) : it.q.replace(/\(＿＿\)|（＿＿）|＿＿/, it.o[it.a]);
     speak(t.slice(0, 1800), X.subj); }
   else if (a === "say") { speak(b.dataset.v, b.dataset.l); }
@@ -2169,6 +2208,8 @@ function stopMic() {
   const t = document.getElementById("ans"); if (t) IV.text = t.value;
   IV.rec = false;
 }
+const APPV = "1796342257";
+setTimeout(loadArchive, 600);
 (function initSync() {
   if (IN_CLAUDE) return;
   const m = location.hash.match(/sync=([A-Za-z0-9-]{24,})/); if (m) { setSyncCode(cleanCode(m[1])); try { history.replaceState(null, "", location.pathname); } catch (e) {} }
